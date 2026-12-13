@@ -13,7 +13,8 @@ Path parameters used throughout:
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/system/mode_info` | Current hardware mode, engine count, paths-per-engine. |
+| GET | `/system/version` | App version and git commit of the running appliance build. |
+| GET | `/system/mode_info` | Current hardware mode, engine count, paths-per-engine, firmware family, and the line rates it supports. |
 | GET | `/system/line_rate` | Current port line rate / FEC setting. |
 | POST | `/system/line_rate` | Set port line rate / FEC. |
 | GET | `/system/config` | Per-port configuration list. |

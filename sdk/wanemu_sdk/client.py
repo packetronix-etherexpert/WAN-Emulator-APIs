@@ -75,6 +75,9 @@ class WanEmuClient:
         return self._request("DELETE", path)
 
     # -- System ---------------------------------------------------------
+    def get_version(self) -> dict:
+        return self._get("/system/version")
+
     def get_mode_info(self) -> dict:
         return self._get("/system/mode_info")
 
