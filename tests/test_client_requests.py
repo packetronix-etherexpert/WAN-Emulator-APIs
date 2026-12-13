@@ -108,7 +108,7 @@ def test_download_pcap_not_ready_raises_wanemu_api_error():
 def test_non_2xx_response_raises_wanemu_api_error():
     responses.add(
         responses.GET,
-        f"{BASE_URL}/API/engine/1/dir/1/impairment/loss/path/1",
+        f"{BASE_URL}/API/engine/1/dir/1/impairment/loss/path/99",
         json={"detail": "Path ID must be between 1 and 16."},
         status=400,
     )
