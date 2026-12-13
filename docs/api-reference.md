@@ -66,6 +66,26 @@ field names (e.g. `LossImpairment`, `MisorderImpairment`) — the SDK in
 | POST | `/statistics/reset` | Reset all counters. |
 | GET | `/metrics/history` | Historical time-series metrics. |
 
+## Captures
+
+Async packet-capture jobs — start one, poll or list its status, then
+fetch the parsed analysis or the raw pcapng once it reaches a terminal
+status (`completed`, `failed`, or `cancelled`). Mirrors the shape of
+TrafficGen's own Capture Jobs API.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/captures` | List all capture jobs, most recent first. |
+| POST | `/captures` | Start a capture (`engine_id`, `path_id`, `duration_s` 1–3600, `max_packets` 1–100000). Returns the new job with status `running`. |
+| GET | `/captures/{capture_id}` | Get one job's current status/result. |
+| POST | `/captures/{capture_id}/cancel` | Stop a running capture early. Sends the capture process SIGINT for a clean shutdown, so the result looks like a normal completion with fewer packets rather than an error. |
+| DELETE | `/captures/{capture_id}` | Delete a finished job and its pcap file. Returns 409 if the job is still running — cancel it first. |
+| GET | `/captures/{capture_id}/analysis` | Parsed packet list (`time`, `src`, `dst`, `proto`, `length`, `info`) for a finished job. Returns 409 if still running. |
+| GET | `/captures/{capture_id}/pcap` | Download the raw pcapng for a finished job. Returns 404 if no packets were captured or the job was already deleted. |
+
+A job's `status` is one of `running`, `cancelling`, `completed`, `failed`,
+`cancelled`.
+
 ## Generating the full OpenAPI reference
 
 For the complete, always-accurate schema (every field, type, and

@@ -230,3 +230,48 @@ class WanEmuClient:
 
     def get_metrics_history(self, params: Optional[Dict[str, Any]] = None) -> dict:
         return self._request("GET", "/metrics/history", params=params or {})
+
+    # -- Captures -------------------------------------------------------------
+    def list_captures(self) -> list:
+        return self._get("/captures")
+
+    def start_capture(self, engine_id: int, path_id: int, duration_s: int, max_packets: int) -> dict:
+        return self._post(
+            "/captures",
+            {
+                "engine_id": engine_id,
+                "path_id": path_id,
+                "duration_s": duration_s,
+                "max_packets": max_packets,
+            },
+        )
+
+    def get_capture(self, capture_id: str) -> dict:
+        return self._get(f"/captures/{capture_id}")
+
+    def cancel_capture(self, capture_id: str) -> dict:
+        return self._post(f"/captures/{capture_id}/cancel", {})
+
+    def delete_capture(self, capture_id: str) -> dict:
+        return self._delete(f"/captures/{capture_id}")
+
+    def get_capture_analysis(self, capture_id: str) -> list:
+        return self._get(f"/captures/{capture_id}/analysis")
+
+    def download_pcap(self, capture_id: str, output_path: str) -> None:
+        """Streams the capture's raw pcapng to output_path. Bypasses
+        _request() - that assumes a JSON body, which a binary pcapng isn't."""
+        resp = self._session.get(
+            f"{self.base_url}/API/captures/{capture_id}/pcap",
+            timeout=self.timeout,
+            stream=True,
+        )
+        if not resp.ok:
+            try:
+                detail = resp.json().get("detail", resp.text)
+            except ValueError:
+                detail = resp.text
+            raise WanEmuApiError(resp.status_code, detail)
+        with open(output_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                f.write(chunk)
