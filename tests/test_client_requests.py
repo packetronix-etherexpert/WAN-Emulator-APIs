@@ -258,8 +258,8 @@ def test_upload_trafficgen_file_timeout(tmp_path):
     src.write_bytes(b"\x0a\x0d\x0d\x0a" + b"\x00" * 60)
     client = WanEmuClient(base_url=BASE_URL, timeout=5.0)
 
-    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src))) == (5.0, 600.0)
+    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src))) == 600.0
     assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src), timeout=None)) is None
-    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src), timeout=30)) == 30
+    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src), timeout=(5, 30))) == (5, 30)
     # other calls keep the client timeout
     assert _timeout_seen(client, client.list_trafficgen_files) == 5.0

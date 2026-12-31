@@ -15,11 +15,6 @@ from urllib.parse import quote
 import requests
 
 
-# Sentinel default for upload_trafficgen_file(timeout=...): None is a valid
-# requests timeout (wait forever), so it can't mean "use the default".
-UPLOAD_TIMEOUT = object()
-
-
 class WanEmuApiError(RuntimeError):
     """Raised when the appliance returns a non-2xx response."""
 
@@ -295,18 +290,18 @@ class WanEmuClient:
         return self._get("/trafficgen/files")
 
     def upload_trafficgen_file(self, name: str, file_path: str, overwrite: bool = False,
-                               timeout: Any = UPLOAD_TIMEOUT) -> dict:
+                               timeout: Any = 600.0) -> dict:
         """Uploads a pcap/pcapng to the library as name. The request body is
         the file itself (not a multipart form), streamed from disk.
 
-        timeout is a requests timeout for this call only. It applies to each
-        send and to the wait for the reply, so the client's default (10 s)
-        is too short for a multi-GB file to a busy disk. The default,
-        (connect, send/read) = (client timeout, 600 s), matches the
-        appliance's nginx proxy_send_timeout/proxy_read_timeout for
-        uploads. None waits indefinitely."""
-        if timeout is UPLOAD_TIMEOUT:
-            timeout = (self.timeout, 600.0)
+        timeout is a requests timeout for this call only; other calls keep
+        the client's timeout. requests applies a (connect, read) pair as:
+        connect - connecting and each send of the body; read - each wait for
+        the reply. A multi-GB upload to a busy disk can stall a send, so the
+        client's default (10 s) is too short for both. The default, 600 s
+        for both, matches the appliance's nginx proxy_send_timeout and
+        proxy_read_timeout for uploads; it also means an unreachable
+        appliance takes up to 600 s to fail here. None waits indefinitely."""
         with open(file_path, "rb") as f:
             return self._request(
                 "PUT", f"/trafficgen/files/{quote(name, safe='')}",
