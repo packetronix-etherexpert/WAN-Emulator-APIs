@@ -8,6 +8,7 @@ import json
 import os
 import sys
 
+import requests
 import responses
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sdk"))
@@ -212,17 +213,53 @@ def test_upload_trafficgen_file_sends_raw_body(tmp_path):
     pcap_bytes = b"\x0a\x0d\x0d\x0a" + b"\x00" * 60
     src = tmp_path / "in.pcapng"
     src.write_bytes(pcap_bytes)
-    responses.add(
+    sent = {}
+
+    def capture(request):
+        # Read the body here, while the SDK still has the file open: older
+        # responses versions keep it as the (later closed) file object.
+        body = request.body
+        sent["body"] = body.read() if hasattr(body, "read") else body
+        sent["url"] = request.url
+        sent["content_type"] = request.headers["Content-Type"]
+        return 200, {}, json.dumps({"file": "my capture.pcapng", "source": "library"})
+
+    responses.add_callback(
         responses.PUT,
         f"{BASE_URL}/API/trafficgen/files/my%20capture.pcapng",
-        json={"file": "my capture.pcapng", "source": "library", "size_bytes": len(pcap_bytes)},
-        status=200,
+        callback=capture,
+        content_type="application/json",
     )
 
     _client().upload_trafficgen_file("my capture.pcapng", str(src), overwrite=True)
 
-    req = responses.calls[0].request
-    assert req.url.endswith("/API/trafficgen/files/my%20capture.pcapng?overwrite=true")
-    body = req.body.read() if hasattr(req.body, "read") else req.body
-    assert body == pcap_bytes
-    assert req.headers["Content-Type"] == "application/octet-stream"
+    assert sent["url"].endswith("/API/trafficgen/files/my%20capture.pcapng?overwrite=true")
+    assert sent["body"] == pcap_bytes
+    assert sent["content_type"] == "application/octet-stream"
+
+
+def _timeout_seen(client, call):
+    seen = []
+
+    def fake_request(method, url, **kwargs):
+        seen.append(kwargs.get("timeout", "missing"))
+        resp = requests.Response()
+        resp.status_code = 200
+        resp._content = b"{}"
+        return resp
+
+    client._session.request = fake_request
+    call()
+    return seen[0]
+
+
+def test_upload_trafficgen_file_timeout(tmp_path):
+    src = tmp_path / "in.pcapng"
+    src.write_bytes(b"\x0a\x0d\x0d\x0a" + b"\x00" * 60)
+    client = WanEmuClient(base_url=BASE_URL, timeout=5.0)
+
+    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src))) == (5.0, 600.0)
+    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src), timeout=None)) is None
+    assert _timeout_seen(client, lambda: client.upload_trafficgen_file("a.pcapng", str(src), timeout=30)) == 30
+    # other calls keep the client timeout
+    assert _timeout_seen(client, client.list_trafficgen_files) == 5.0

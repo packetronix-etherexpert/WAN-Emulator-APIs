@@ -15,6 +15,11 @@ from urllib.parse import quote
 import requests
 
 
+# Sentinel default for upload_trafficgen_file(timeout=...): None is a valid
+# requests timeout (wait forever), so it can't mean "use the default".
+UPLOAD_TIMEOUT = object()
+
+
 class WanEmuApiError(RuntimeError):
     """Raised when the appliance returns a non-2xx response."""
 
@@ -53,9 +58,8 @@ class WanEmuClient:
 
     # -- Low-level request helper -------------------------------------
     def _request(self, method: str, path: str, **kwargs) -> Any:
-        resp = self._session.request(
-            method, f"{self.base_url}/API{path}", timeout=self.timeout, **kwargs
-        )
+        kwargs.setdefault("timeout", self.timeout)
+        resp = self._session.request(method, f"{self.base_url}/API{path}", **kwargs)
         if not resp.ok:
             try:
                 detail = resp.json().get("detail", resp.text)
@@ -290,14 +294,25 @@ class WanEmuClient:
     def list_trafficgen_files(self) -> list:
         return self._get("/trafficgen/files")
 
-    def upload_trafficgen_file(self, name: str, file_path: str, overwrite: bool = False) -> dict:
+    def upload_trafficgen_file(self, name: str, file_path: str, overwrite: bool = False,
+                               timeout: Any = UPLOAD_TIMEOUT) -> dict:
         """Uploads a pcap/pcapng to the library as name. The request body is
-        the file itself (not a multipart form), streamed from disk."""
+        the file itself (not a multipart form), streamed from disk.
+
+        timeout is a requests timeout for this call only. It applies to each
+        send and to the wait for the reply, so the client's default (10 s)
+        is too short for a multi-GB file to a busy disk. The default,
+        (connect, send/read) = (client timeout, 600 s), matches the
+        appliance's nginx proxy_send_timeout/proxy_read_timeout for
+        uploads. None waits indefinitely."""
+        if timeout is UPLOAD_TIMEOUT:
+            timeout = (self.timeout, 600.0)
         with open(file_path, "rb") as f:
             return self._request(
                 "PUT", f"/trafficgen/files/{quote(name, safe='')}",
                 data=f, params={"overwrite": "true"} if overwrite else None,
                 headers={"Content-Type": "application/octet-stream"},
+                timeout=timeout,
             )
 
     def delete_trafficgen_file(self, name: str) -> dict:
