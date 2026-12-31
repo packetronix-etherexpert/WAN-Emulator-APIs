@@ -9,6 +9,10 @@ renamed server-side, the fix here is a one-line rename, not a redesign.
 """
 from __future__ import annotations
 
+import errno
+import os
+import stat
+import uuid
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
@@ -22,6 +26,35 @@ class WanEmuApiError(RuntimeError):
         self.status_code = status_code
         self.detail = detail
         super().__init__(f"WAN-Emulator API error {status_code}: {detail}")
+
+
+def _write_body(resp: requests.Response, f) -> None:
+    """Writes a streamed response body to f, then flushes it to disk. Raises
+    ChunkedEncodingError if the bytes that came over the wire don't match the
+    server's Content-Length. urllib3 2 already does this; urllib3 1.26
+    (allowed by requests>=2.28) ends a cut-off body without an error."""
+    received = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        f.write(chunk)
+        received += len(chunk)
+    expected = resp.headers.get("Content-Length", "")
+    if expected.isdigit():
+        tell = getattr(resp.raw, "tell", None)
+        if callable(tell):
+            on_wire = tell()  # bytes read off the socket, before any decoding
+        elif resp.headers.get("Content-Encoding", "identity").strip().lower() in ("", "identity"):
+            on_wire = received
+        else:
+            on_wire = None  # compressed, and the raw count isn't available
+        if on_wire is not None and on_wire != int(expected):
+            raise requests.exceptions.ChunkedEncodingError(
+                f"download incomplete: {on_wire} of {expected} bytes"
+            )
+    f.flush()
+    # Only a regular file has anything to sync; /dev/null, a pipe or Windows'
+    # NUL report fsync errors that differ by platform.
+    if stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        os.fsync(f.fileno())
 
 
 class WanEmuClient:
@@ -260,21 +293,82 @@ class WanEmuClient:
 
     def download_pcap(self, capture_id: str, output_path: str) -> None:
         """Streams the capture's raw pcapng to output_path. Bypasses
-        _request() - that assumes a JSON body, which a binary pcapng isn't."""
+        _request() - that assumes a JSON body, which a binary pcapng isn't.
+
+        For a regular file (new or existing), the capture goes to a temporary
+        .wanemu-*.part file in the same folder, is flushed to disk, and is
+        renamed over output_path only once all the bytes the server announced
+        have arrived. If the download fails or comes up short, the temporary
+        file is removed and output_path is left as it was; a broken or short
+        download raises requests.exceptions.ChunkedEncodingError. A symlink
+        is followed, and a replaced file keeps its permission bits (but it is
+        a new file: other hard links keep the old content, the current user
+        owns it, and the old file's group, ACLs, extended attributes and
+        SELinux label are not carried over).
+
+        Anything else that exists - /dev/stdout, a pipe, /dev/null - is
+        written to directly.
+
+        Raises PermissionError, without downloading, if output_path is a
+        write-protected file; and PermissionError if the temporary file can't
+        be created or renamed over output_path (e.g. a folder that doesn't
+        allow new files, or another user's file in a sticky folder such as
+        /tmp). output_path is not changed in any of these cases."""
+        try:
+            st = os.stat(output_path)  # follows symlinks and /dev/fd, /proc links
+        except FileNotFoundError:
+            st = None
+        regular = st is None or stat.S_ISREG(st.st_mode)
+        if regular:
+            target = os.path.realpath(output_path)
+            if st is not None and not os.access(target, os.W_OK):
+                raise PermissionError(errno.EACCES, "output file is not writable", target)
+
         resp = self._session.get(
             f"{self.base_url}/API/captures/{capture_id}/pcap",
             timeout=self.timeout,
             stream=True,
         )
-        if not resp.ok:
+        with resp:
+            if not resp.ok:
+                try:
+                    detail = resp.json().get("detail", resp.text)
+                except ValueError:
+                    detail = resp.text
+                raise WanEmuApiError(resp.status_code, detail)
+
+            if not regular:
+                with open(output_path, "wb") as f:
+                    _write_body(resp, f)
+                return
+
+            folder = os.path.dirname(target)
+            part = os.path.join(folder, f".wanemu-{uuid.uuid4().hex[:12]}.part")
             try:
-                detail = resp.json().get("detail", resp.text)
-            except ValueError:
-                detail = resp.text
-            raise WanEmuApiError(resp.status_code, detail)
-        with open(output_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=65536):
-                f.write(chunk)
+                part_file = open(part, "xb")
+            except PermissionError as e:
+                raise PermissionError(
+                    e.errno, f"cannot create a temporary file in {folder} for the download", part
+                ) from e
+            try:
+                with part_file:
+                    _write_body(resp, part_file)
+                if st is not None:
+                    # The mode read at the start: output_path may have been
+                    # deleted or renamed while the download ran.
+                    os.chmod(part, stat.S_IMODE(st.st_mode))
+                try:
+                    os.replace(part, target)
+                except PermissionError as e:
+                    raise PermissionError(
+                        e.errno, "cannot replace the output file (e.g. another user's file in a sticky folder)", target
+                    ) from e
+            except BaseException:
+                try:
+                    os.remove(part)
+                except OSError:
+                    pass
+                raise
 
     # -- Traffic Generator ----------------------------------------------------
     # Run spec fields (see TrafficRunSpec in trafficgen_routes.py): mode
