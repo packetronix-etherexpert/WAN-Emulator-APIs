@@ -86,6 +86,93 @@ TrafficGen's own Capture Jobs API.
 A job's `status` is one of `running`, `cancelling`, `completed`, `failed`,
 `cancelled`.
 
+## Traffic Generator
+
+Generate traffic or replay pcap/pcapng files out of the emulator ports with
+`pxtrafficgen`. Generated and replayed frames are merged onto the port
+after the impairments, so they leave the port unimpaired. Capture and the
+traffic generator can run at the same time.
+
+A run names an `engine` and a `port` (`1` or `2`). Each engine has its own
+Tx channel per port:
+
+| Engine | Port 1 channel | Port 2 channel |
+|---|---|---|
+| 1 | 0 | 4 |
+| 2 | 1 | 5 |
+| 3 | 2 | 6 |
+| 4 | 3 | 7 |
+
+Only the engines of the current hardware mode exist (see
+`/system/mode_info`); a run on any other engine gets a 400. A run is
+refused if its port link is down, or if another run is already sending on
+that port (409).
+
+### Run spec
+
+The body of `POST /trafficgen/runs`, `/trafficgen/preview` and the
+per-port `start` route. Unknown fields get a 422, including the retired
+`channel` field (use `engine` and `port`).
+
+| Field | Default | Description |
+|---|---|---|
+| `mode` | (required) | `generator` (synthetic frames) or `playback` (replay files). |
+| `engine` | `1` | Engine to send from, 1 to the current mode's engine count. |
+| `port` | `1` | Port `1` or `2` (ignored when `interface_map` is used). |
+| `rate` | `max` | `max`, `fixed:R`, `step:A:B:STEP:DWELL`, `ramp:A:B:PERIOD`, `random:MIN:MAX:HOLD`, or `pcap[:SPEED]` (playback at capture timing). Rates take `k`/`M`/`G` and `bps`/`pps`/`%`, e.g. `fixed:5G`, `fixed:50%`. |
+| `count` | none | Stop after this many frames. |
+| `duration_s` | none | Stop after this many seconds. |
+| `line_rate_base` | none | Line rate that `%` rates are relative to, e.g. `10G`. |
+| `tx_mode` | `auto` | `auto`, `list` or `single` Tx DMA mode. |
+| `fifo_quota` | `64` | 1–512. |
+| `pool_mb` | `32` | 0–256. |
+| `seed` | none | Seed for random rates and lengths. |
+| `dma_store` | `true` | Playback: stream from the DMA frame store. |
+| `debug` | `false` | Write Tx DMA wait times to the run's stderr log. |
+| `length` | template length | Generator frame lengths: `fixed:N`, `inc:A:B[:STEP]`, `dec:A:B[:STEP]`, `random:A:B`, or `imix`. |
+| `template_file` | built-in | Generator: header template, a library file or a Capture tab file. |
+| `files` | `[]` | Playback: up to 64 library files (name or path) or Capture tab files (`/tmp/pxcap_<n>.pcap`). |
+| `loops` | `1` | Playback passes; `0` = forever (needs `count` or `duration_s`). |
+| `interface_map` | none | Playback: pcapng interface id → port `1` or `2` of the engine, to send one file on both ports. |
+| `max_gap_s` | none | `pcap` rate: cap idle gaps at this many seconds. |
+| `mem_limit_mb` | none | DMA store / RAM preload limit; `0` = read while sending. |
+
+A run's `status` is one of `starting`, `running`, `stopping` (active), or
+`completed`, `stopped`, `failed`, `dma_stuck` (finished). While a run is
+active, `live` holds its counters (`packets`, `bytes`, `pps`, `elapsed_s`,
+…); once finished, `result` holds the final ones.
+
+### Global routes
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/trafficgen` | Binary path and whether it is installed, the library folder, the engine count, the ports sending now (`active_ports`: engine, port, channel, run id) and any Tx DMA lock. |
+| GET | `/trafficgen/files` | Files playback can use: the library and the Capture tab output. |
+| PUT | `/trafficgen/files/{name}` | Upload a pcap or pcapng file to the library. The request body is the file itself (not a multipart form). Add `?overwrite=true` to replace an existing file; otherwise 409. Over the size limit (16 GB by default) gives 413. |
+| DELETE | `/trafficgen/files/{name}` | Remove a library file. 409 if an active run uses it. |
+| POST | `/trafficgen/preview` | The `pxtrafficgen` command a run spec would run, its channels and any warnings. Nothing is sent. |
+| GET | `/trafficgen/runs` | All runs, newest first. |
+| POST | `/trafficgen/runs` | Start a run (run spec body). |
+| POST | `/trafficgen/runs/batch` | Start 1–8 runs together, all or none, e.g. the same spec with `port` 1 and 2 to send on both ports. The runs share a `group` id. |
+| GET | `/trafficgen/runs/{run_id}` | One run, with live counters while it is active. |
+| POST | `/trafficgen/runs/{run_id}/stop` | Stop a run (SIGINT, then SIGKILL if it does not exit). `?group=true` also stops the runs started with it. |
+| DELETE | `/trafficgen/runs/{run_id}` | Forget a finished run and its logs. 409 if it is still active. |
+| POST | `/trafficgen/dma/clear` | Allow runs again after a firmware reload cleared a stuck Tx DMA (`dma_stuck`). |
+
+### Per-engine routes
+
+The same rules, in the `/engine/{engine_id}/...` style of the rest of the
+API; `port_id` is `1` or `2`.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/engine/{engine_id}/trafficgen` | Both ports of the engine: channel, link up/down, and the active run, if any. |
+| GET | `/engine/{engine_id}/port/{port_id}/trafficgen` | One port. |
+| POST | `/engine/{engine_id}/port/{port_id}/trafficgen/start` | Start a run on that port (run spec body). The path sets engine and port; if the body also sets them they must match (400). `interface_map` is refused here (400) – it sends on both ports, so use `POST /trafficgen/runs`. |
+| POST | `/engine/{engine_id}/port/{port_id}/trafficgen/stop` | Stop the run sending on that port; `?group=true` also stops the runs started with it. 404 if nothing is sending. |
+
+An engine outside the current mode or a port other than 1 or 2 gives a 400.
+
 ## Generating the full OpenAPI reference
 
 For the complete, always-accurate schema (every field, type, and
