@@ -74,7 +74,8 @@ statistics — are in [`examples/`](examples/).
 ## Documentation
 
 - [API Reference](docs/api-reference.md) — endpoints grouped by System,
-  Path Filter, Path Mode, Impairments, and Statistics
+  Path Filter, Path Mode, Impairments, Statistics, Captures, and
+  Traffic Generator
 - [OpenAPI schema export](docs/openapi/export_openapi.py) — pulls the live,
   auto-generated OpenAPI/Swagger schema directly from your appliance
 - [SDK Reference](sdk/README.md) — Python client installation and usage
@@ -106,11 +107,11 @@ credentials once and reuses the resulting session for all subsequent calls.
 
 ## Scope
 
-This repository covers the impairment, path filter/mode, line rate, and
-statistics endpoints currently exposed by the appliance's REST API. Settings
-that are configurable only through the web UI and not yet exposed over REST
-(for example, port MTU size) are not included here and will be added once a
-corresponding API endpoint exists.
+This repository covers the impairment, path filter/mode, line rate,
+statistics, capture, and traffic generator endpoints currently exposed by
+the appliance's REST API. Settings that are configurable only through the
+web UI and not yet exposed over REST (for example, port MTU size) are not
+included here and will be added once a corresponding API endpoint exists.
 
 ## Support
 

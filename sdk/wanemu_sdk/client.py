@@ -9,7 +9,8 @@ renamed server-side, the fix here is a one-line rename, not a redesign.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
@@ -52,9 +53,8 @@ class WanEmuClient:
 
     # -- Low-level request helper -------------------------------------
     def _request(self, method: str, path: str, **kwargs) -> Any:
-        resp = self._session.request(
-            method, f"{self.base_url}/API{path}", timeout=self.timeout, **kwargs
-        )
+        kwargs.setdefault("timeout", self.timeout)
+        resp = self._session.request(method, f"{self.base_url}/API{path}", **kwargs)
         if not resp.ok:
             try:
                 detail = resp.json().get("detail", resp.text)
@@ -68,8 +68,8 @@ class WanEmuClient:
     def _get(self, path: str) -> Any:
         return self._request("GET", path)
 
-    def _post(self, path: str, body: Dict[str, Any]) -> Any:
-        return self._request("POST", path, json=body)
+    def _post(self, path: str, body: Any, params: Optional[Dict[str, Any]] = None) -> Any:
+        return self._request("POST", path, json=body, params=params)
 
     def _delete(self, path: str) -> Any:
         return self._request("DELETE", path)
@@ -275,3 +275,82 @@ class WanEmuClient:
         with open(output_path, "wb") as f:
             for chunk in resp.iter_content(chunk_size=65536):
                 f.write(chunk)
+
+    # -- Traffic Generator ----------------------------------------------------
+    # Run spec fields (see TrafficRunSpec in trafficgen_routes.py): mode
+    # ('generator' | 'playback'), engine, port, rate, count, duration_s,
+    # line_rate_base, tx_mode, fifo_quota, pool_mb, seed, dma_store, debug,
+    # length, template_file, files, loops, interface_map, max_gap_s,
+    # mem_limit_mb. Engine E sends on channel E-1 from Port 1 and E+3 from
+    # Port 2.
+    def get_trafficgen_info(self) -> dict:
+        return self._get("/trafficgen")
+
+    def list_trafficgen_files(self) -> list:
+        return self._get("/trafficgen/files")
+
+    def upload_trafficgen_file(self, name: str, file_path: str, overwrite: bool = False,
+                               timeout: Any = 600.0) -> dict:
+        """Uploads a pcap/pcapng to the library as name. The request body is
+        the file itself (not a multipart form), streamed from disk.
+
+        timeout is a requests timeout for this call only; other calls keep
+        the client's timeout. requests applies a (connect, read) pair as:
+        connect - connecting and each send of the body; read - each wait for
+        the reply. A multi-GB upload to a busy disk can stall a send, so the
+        client's default (10 s) is too short for both. The default, 600 s
+        for both, matches the appliance's nginx proxy_send_timeout and
+        proxy_read_timeout for uploads; it also means an unreachable
+        appliance takes up to 600 s to fail here. None waits indefinitely."""
+        with open(file_path, "rb") as f:
+            return self._request(
+                "PUT", f"/trafficgen/files/{quote(name, safe='')}",
+                data=f, params={"overwrite": "true"} if overwrite else None,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=timeout,
+            )
+
+    def delete_trafficgen_file(self, name: str) -> dict:
+        return self._delete(f"/trafficgen/files/{quote(name, safe='')}")
+
+    def preview_traffic_run(self, **spec) -> dict:
+        """The pxtrafficgen command spec would run. Nothing is sent."""
+        return self._post("/trafficgen/preview", spec)
+
+    def list_traffic_runs(self) -> list:
+        return self._get("/trafficgen/runs")
+
+    def start_traffic_run(self, **spec) -> dict:
+        return self._post("/trafficgen/runs", spec)
+
+    def start_traffic_runs(self, specs: List[Dict[str, Any]]) -> list:
+        """Starts 1-8 runs together, all or none; they share a group id."""
+        return self._post("/trafficgen/runs/batch", specs)
+
+    def get_traffic_run(self, run_id: str) -> dict:
+        return self._get(f"/trafficgen/runs/{run_id}")
+
+    def stop_traffic_run(self, run_id: str, group: bool = False) -> dict:
+        """group=True also stops the runs started with it."""
+        return self._post(f"/trafficgen/runs/{run_id}/stop", {},
+                          params={"group": "true"} if group else None)
+
+    def delete_traffic_run(self, run_id: str) -> dict:
+        return self._delete(f"/trafficgen/runs/{run_id}")
+
+    def clear_trafficgen_dma_lock(self) -> dict:
+        return self._post("/trafficgen/dma/clear", {})
+
+    def get_engine_trafficgen(self, engine_id: int) -> dict:
+        return self._get(f"/engine/{engine_id}/trafficgen")
+
+    def get_port_trafficgen(self, engine_id: int, port_id: int) -> dict:
+        return self._get(f"/engine/{engine_id}/port/{port_id}/trafficgen")
+
+    def start_port_traffic(self, engine_id: int, port_id: int, **spec) -> dict:
+        """Starts a run on this engine's port; the path sets engine and port."""
+        return self._post(f"/engine/{engine_id}/port/{port_id}/trafficgen/start", spec)
+
+    def stop_port_traffic(self, engine_id: int, port_id: int, group: bool = False) -> dict:
+        return self._post(f"/engine/{engine_id}/port/{port_id}/trafficgen/stop", {},
+                          params={"group": "true"} if group else None)
