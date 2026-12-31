@@ -1,2 +1,3 @@
 robotframework>=6.0
--e ../sdk
+# Relative to the repo root, where CI and the README run pip from.
+-e ./sdk

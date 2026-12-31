@@ -1,3 +1,4 @@
 pytest>=7.0
 responses>=0.23
--e ../sdk
+# Relative to the repo root, where CI and the README run pip from.
+-e ./sdk
