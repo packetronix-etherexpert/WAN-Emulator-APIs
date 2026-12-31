@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # run by hand from the Actions tab (also runs publish-api-docs)
 
 jobs:
   pytest:
@@ -54,10 +55,15 @@ jobs:
           name: robot-results
           path: robot/results
 
+  # Off for now: runs only when the workflow is started by hand. Before
+  # turning it on, it also needs `permissions: contents: write` (the repo
+  # gives workflows read-only access), GitHub Pages enabled on the gh-pages
+  # branch, and an exported docs/openapi/openapi.json (git-ignored now), or
+  # redoc.html shows an empty page.
   publish-api-docs:
     runs-on: ubuntu-latest
     needs: pytest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
       - name: Publish docs/ to GitHub Pages
